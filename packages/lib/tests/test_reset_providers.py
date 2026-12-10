@@ -183,18 +183,21 @@ class ClaudeResetProviderTests(unittest.TestCase):
         self.assertEqual(api.call_count, 2)
         reservation.assert_not_called()
 
-    def test_service_next_grant_must_match_selected_handle(self):
+    def test_selected_grant_is_used_even_when_the_service_would_pick_another(self):
         usage = claude_usage()
         usage["cedar_ember"]["next_grant_id"] = "different-grant"
-        with patch.object(self.module, "request", side_effect=[json.dumps(self.profile), json.dumps(usage)]) as api:
-            with self.assertRaises(QueryError):
-                self.module.consume(self.env, handle("grant-fixture"), REQUEST_ID)
-        self.assertEqual(api.call_count, 2)
+        usage["cedar_ember"]["grants"].insert(0, {**usage["cedar_ember"]["grants"][0], "id": "different-grant"})
+        with patch.object(self.module, "request", side_effect=[json.dumps(self.profile), json.dumps(usage),
+                          '{"result":"reset"}']) as api:
+            self.module.consume(self.env, handle("grant-fixture"), REQUEST_ID)
+        self.assertEqual(api.call_count, 3)
+        self.assertEqual(json.loads(api.call_args.kwargs["data"])["grant_id"], "grant-fixture")
 
     def test_fresh_paused_spent_expired_or_blocked_grants_never_post(self):
         for overrides in ({"paused": True}, {"usable_now": False}, {"resets_left": 0},
                           {"ends_at": PAST}, {"ends_at": "invalid"}, {"starts_at": FUTURE},
-                          {"blocking": ["seven_day"]}):
+                          {"blocking": ["seven_day"]}, {"blocking": "seven_day"},
+                          {"unavailable_reason": "cooldown"}):
             with self.subTest(overrides=overrides), patch.object(self.module, "request",
                     side_effect=[json.dumps(self.profile), json.dumps(claude_usage(**overrides))]) as api:
                 with self.assertRaises(QueryError):
@@ -284,15 +287,16 @@ class ResetAuthenticationAndProjectionTests(unittest.TestCase):
             parsed = load_provider("codex", "parse").parse(raw)
             self.assertNotIn("credit-fixture", json.dumps(parsed))
 
-    def test_claude_parser_retains_only_next_grant_handle_and_no_raw_id(self):
+    def test_claude_parser_hands_out_a_handle_per_usable_grant_and_no_raw_id(self):
         usage = claude_usage()
         extra = deepcopy(usage["cedar_ember"]["grants"][0])
         extra["id"] = "other-grant-fixture"
-        usage["cedar_ember"]["grants"].append(extra)
+        blocked = {**deepcopy(extra), "id": "blocked-grant-fixture", "blocking": ["seven_day"]}
+        usage["cedar_ember"]["grants"] += [extra, blocked]
         parsed = load_provider("claude", "parse").parse(json.dumps(usage))
         credits = parsed["reset_credits"]["credits"]
-        self.assertEqual(credits[0]["action_id"], handle("grant-fixture"))
-        self.assertNotIn("action_id", credits[1])
+        self.assertEqual([item.get("action_id") for item in credits],
+                         [handle("grant-fixture"), handle("other-grant-fixture"), None])
         self.assertNotIn("grant-fixture", json.dumps(parsed))
 
 

@@ -39,6 +39,19 @@ def credit(title, amount, expires_at, handle=None):
     return result
 
 
+def claude_grant_usable(grant):
+    """A cedar_ember grant the service offers for use now, whichever one it would pick next.
+
+    Claude Code asks which reset to use and sends that grant's id, so a model
+    launch reset can be used before a full limit reset. Anything the service
+    reports as blocking or unavailable, or an id it would not accept, fails closed.
+    """
+    return (isinstance(grant, dict) and grant.get("usable_now") is True and not grant.get("paused")
+            and count(grant.get("resets_left")) > 0 and not grant.get("blocking")
+            and grant.get("unavailable_reason") is None
+            and isinstance(grant.get("id"), str) and re.fullmatch(r"[a-z0-9_-]{1,40}", grant["id"]) is not None)
+
+
 def from_claude(usage):
     block = usage.get("cedar_ember")
     if not isinstance(block, dict):
@@ -51,7 +64,7 @@ def from_claude(usage):
                 continue
             amount = count(grant.get("resets_left"))
             if amount:
-                handle = action_id(grant.get("id")) if grant.get("id") == block.get("next_grant_id") else None
+                handle = action_id(grant["id"]) if claude_grant_usable(grant) else None
                 credits.append(credit(grant.get("label"), amount, grant.get("ends_at"), handle))
     return {"available": sum(item["count"] for item in credits), "credits": credits}
 

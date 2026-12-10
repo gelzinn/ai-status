@@ -3,6 +3,8 @@
 Contract inspected statically in Anthropic's Claude Code 2.1.296 distribution:
 POST /api/organizations/{organization.uuid}/reset_rate_limits with program,
 grant_id and request_id. Resolve organization via OAuth profile for this bearer.
+Claude Code 2.1.340 asks "Which reset do you want to use?" and sends the chosen
+grant, so any grant the service marks usable can be used, not only next_grant_id.
 """
 from datetime import datetime, timezone
 import hashlib
@@ -13,7 +15,7 @@ import re
 import uuid
 
 from core.provider_http import QueryError, request
-from core.reset_credits import count, expiry
+from core.reset_credits import claude_grant_usable, expiry
 
 API_BASE = "https://api.anthropic.com"
 PROFILE_URL = API_BASE + "/api/oauth/profile"
@@ -38,7 +40,7 @@ def _uncertain(exc=None):
 
 
 def consume(env, credit_handle, request_id, verify_identity=None, before_send=None):
-    """Use the service's next eligible grant with one captured OAuth credential."""
+    """Use the selected eligible grant with one captured OAuth credential."""
     if not isinstance(credit_handle, str) or not re.fullmatch(r"[a-f0-9]{64}", credit_handle):
         raise QueryError("Select a reset from the current account's reset details.")
     if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request_id):
@@ -74,7 +76,9 @@ def consume(env, credit_handle, request_id, verify_identity=None, before_send=No
             continue
         if hashlib.sha256(grant_id.encode("utf-8")).hexdigest() != credit_handle:
             continue
-        if block.get("next_grant_id") != grant_id or grant.get("usable_now") is not True or grant.get("paused") or count(grant.get("resets_left")) == 0:
+        if grant.get("blocking"):
+            raise QueryError("This reset does not clear an active Claude limit. Refresh usage after that limit resets.")
+        if not claude_grant_usable(grant):
             raise QueryError("This Claude reset is no longer offered for use. Refresh usage.")
         ends_at = grant.get("ends_at")
         date = expiry(ends_at)
@@ -86,9 +90,6 @@ def consume(env, credit_handle, request_id, verify_identity=None, before_send=No
             raise QueryError("This Claude reset is not available yet. Refresh usage later.")
         if grant.get("use_requires_limit", True) is not False and block.get("at_limit") is not True:
             raise QueryError("This Claude reset can only be applied after reaching a usage limit. No reset was used.")
-        blocking = grant.get("blocking")
-        if isinstance(blocking, list) and blocking:
-            raise QueryError("This reset does not clear an active Claude limit. Refresh usage after that limit resets.")
         selected = grant_id
         break
     if selected is None:

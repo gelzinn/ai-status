@@ -180,10 +180,24 @@ class ResetActionTests(IsolatedState):
         apply.assert_not_called()
         self.assertIn("Invalid reset request JSON", errors.getvalue())
 
-    def test_claude_only_next_eligible_grant_gets_handle(self):
-        block = {"cedar_ember": {"eligible": True, "next_grant_id": "next", "grants": [
-            {"id": "next", "label": "Current", "resets_left": 2, "usable_now": True},
-            {"id": "later", "label": "Later", "resets_left": 1, "usable_now": True}]}}
+    def test_claude_every_usable_grant_gets_handle_not_only_the_next(self):
+        # The shape the service reports with a monthly reset and a model launch reset.
+        grant = {"resets_total": 1, "resets_left": 1, "usable_now": True, "paused": False,
+                 "use_requires_limit": False, "blocking": [], "unavailable_reason": None, "type": "full"}
+        block = {"cedar_ember": {"eligible": True, "at_limit": False, "next_grant_id": "monthly", "grants": [
+            {**grant, "id": "monthly", "label": "One full limit reset", "clears": ["five_hour", "seven_day"],
+             "gives_back_weekly": False},
+            {**grant, "id": "model-launch", "label": "New model launch: one Fable reset",
+             "clears": ["five_hour", "seven_day_overage_included"], "gives_back_weekly": True}]}}
         parsed = reset_credits.from_claude(block)
-        self.assertEqual(parsed["credits"][0]["action_id"], reset_credits.action_id("next"))
-        self.assertNotIn("action_id", parsed["credits"][1])
+        self.assertEqual([item.get("action_id") for item in parsed["credits"]],
+                         [reset_credits.action_id("monthly"), reset_credits.action_id("model-launch")])
+
+    def test_claude_blocked_unavailable_or_unacceptable_grants_are_listed_without_handle(self):
+        for overrides in ({"blocking": ["seven_day"]}, {"blocking": "seven_day"},
+                          {"unavailable_reason": "cooldown"}, {"id": "Not/An-Id"}, {"id": None}):
+            with self.subTest(overrides=overrides):
+                grant = {"id": "grant", "label": "Reset", "resets_left": 1, "usable_now": True, **overrides}
+                parsed = reset_credits.from_claude({"cedar_ember": {"eligible": True, "grants": [grant]}})
+                self.assertEqual(parsed["available"], 1)
+                self.assertNotIn("action_id", parsed["credits"][0])
