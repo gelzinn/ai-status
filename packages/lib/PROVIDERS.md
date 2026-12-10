@@ -81,7 +81,7 @@ confirm the live balance and expiration through the PR.
 
 Eligible Claude accounts also show **Reset credits** in the desktop panels and Waybar tooltip: available campaign resets, their labels, and expiration dates. Only unspent grants marked usable and not paused by the API are counted. The opt-in inventory requires a recognized Claude CLI user agent; the query uses published version `2.1.281`. If the service changes that requirement or reports no eligible grants, the credit section is hidden while usage remains available.
 
-Only the service's `next_grant_id` can be applied. AI Status verifies the OAuth profile's organization, current grant eligibility and any cooldown before sending the confirmed reset to `/api/organizations/{organization.uuid}/reset_rate_limits`.
+Any grant the API marks usable now can be applied, not only its `next_grant_id`: Claude Code also asks which reset to use, so a model launch reset (such as the Fable reset) can be used while a full limit reset is also available. A grant that is blocked by another limit or reported unavailable gets no **Apply**. AI Status verifies the OAuth profile's organization, current grant eligibility and any cooldown before sending the confirmed reset to `/api/organizations/{organization.uuid}/reset_rate_limits`.
 
 ### Codex
 
